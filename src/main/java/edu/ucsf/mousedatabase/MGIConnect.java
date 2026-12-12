@@ -3,6 +3,7 @@ package edu.ucsf.mousedatabase;
 import java.sql.*;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.Optional;
 import java.util.Properties;
 
 import org.jsoup.HttpStatusException;
@@ -62,13 +63,45 @@ public class MGIConnect {
     result.setAccessionID(accessionID);
     //expectedTypeID will set to either MGI_MARKER for MGI GENE PAGE or MGI_ALLELE for Mutant Allele/Transgene MGI Page
     result.setType(expectedTypeID);
-   
-    String alleleKey = null;
     String accID = accessionID;
     if (expectedTypeID != MGI_REFERENCE) {
     	//This will set both allele ID or gene ID
       accID = "MGI:" + accessionID;
     }
+    if (expectedTypeID == MGI_REFERENCE) {
+    	System.out.println("MGI Reference called");
+    	 String pmID = accessionID;
+         String author = null;
+         String title = null;
+        	String pmidJSON = ncbiRest(pmID);
+         	System.out.println("pmidJson after ncbiRest called second round"+ pmidJSON);
+         	if (pmidJSON == null) {
+					System.out.println("No PMID JSON returned for "+ pmID);
+					result.setAuthors("");
+			         result.setTitle("");
+					} else {
+						System.out.println("pJSONReader "+pmidJSON);
+					JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON));
+					JsonObject pjsonObject = pjsonReader.readObject();
+					System.out.println("JSON PMID Object is " + pjsonObject);
+					
+					JsonObject pInnerJson = pjsonObject.getJsonObject("result");
+					String cleanPMID = pmID.replaceFirst("^PMID:", "");
+					//last author and title part of nested json 'result'
+					JsonObject pInnerInnerJson = pInnerJson.getJsonObject(cleanPMID);
+					author = pInnerInnerJson.asJsonObject().getString("lastauthor");
+					title = pInnerInnerJson.getString("title");
+					System.out.println("Author: " + author);
+					System.out.println("title: " + title);
+					result.setTitle(title);
+					result.setAuthors(author);
+					}
+         
+         
+         }
+         result.setValid(true);
+		
+
     //Setting GENE symbol and name, only way to set symbol and name, no edit field in mouse record.
     if (expectedTypeID == MGI_MARKER) {
     	String mgiGeneJson = mgiGeneRest(accID);
@@ -99,6 +132,7 @@ public class MGIConnect {
 
     if (expectedTypeID == MGI_ALLELE) {
     	String alleleJson= mgiAlleleRest(accID);
+    	System.out.println("MGI ALLELE called");
     	
 			if (alleleJson == null) {
 				result.setValid(false);
@@ -115,82 +149,62 @@ public class MGIConnect {
 			//REST does not have Allele Name in JSON
 			result.setName("");
 			result.setValid(true);
-			//add code to get PMID, authors, title
-			alleleKey = getAlleleKey(accessionID);
-			if (alleleKey !=null) {
-				String headArticlesURL = "https://www.informatics.jax.org/reference/json?";
-				String tailArticlesURL = "&results=25&startIndex=0&sort=year&dir=asc&typeFilter=Literature";
-				String articleURL = headArticlesURL+alleleKey+tailArticlesURL;
-				try{
-				Document docArticle = Jsoup.connect(articleURL)
-		                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-		                .header("Referer", articleURL)
-		                .ignoreContentType(true)
-		                .get();
+			 //Get pubmed article author and title from eutils ncbi after sorting alliance references for MGI ID
+            //https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id=11228161&retmode=json
+            
+			JsonArray referenceObjArray = innerJson.getJsonArray("references");
 				
-
-				Element firstArticle = docArticle.selectFirst("a[href*='pubmed']");
-				//PMID for original article
-				//articlePMID = firstArticle.text();
-				String htmlJson = docArticle.toString();
-				String articleJson = Jsoup.parse(htmlJson).text();
-				JsonReader articleJsonReader = Json.createReader(new StringReader(articleJson));
-				JsonObject articleJsonObject = articleJsonReader.readObject();
-				JsonArray articlesArray = articleJsonObject.getJsonArray("summaryRows");
-				JsonObject articleObject = articlesArray.getJsonObject(0);
-				result.setTitle(articleObject.getString("title"));
-				result.setAuthors(articleObject.getString("authors"));
+		            Optional<String> firstRefId = referenceObjArray.getValuesAs(JsonObject.class).stream()
+		            	    .filter(ref -> ref.containsKey("referenceID") && !ref.isNull("referenceID"))
+		            	    .map(ref -> ref.getString("referenceID"))
+		            	    .filter(id -> id.contains("PMID")) // remove MGI ID references
+		            	    .sorted()
+		            	    .findFirst();
+		            	    
+		            //System.out.println("First PMID: "+ firstRefId);
+		            String referencePMID = firstRefId.orElse(null);
+		            System.out.println("Got PMID from REST " + referencePMID);
+		            boolean isPMID = referencePMID.contains("PMID");
+		            String author = null;
+		            String title = null;
+		            if (isPMID){
+		            	System.out.println("Is PMID: " + referencePMID);
+		            	String pmidJSON = ncbiRest(referencePMID);
+		            	System.out.println("First ncbiRest called: "+ pmidJSON);
+		            	//this call works, existing records show author title
+		            	if (pmidJSON == null) {
+							System.out.println("No PMID JSON returned for "+ referencePMID);
+							} else {
+								System.out.println("pJSONReader "+pmidJSON);
+							JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON));
+							JsonObject pjsonObject = pjsonReader.readObject();
+							System.out.println("JSON PMID Object is " + pjsonObject);
+							
+							JsonObject pInnerJson = pjsonObject.getJsonObject("result");
+							String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
+							//lastauthor and title part of nested json 'result'
+							JsonObject pInnerInnerJson = pInnerJson.getJsonObject(cleanPMID);
+							author = pInnerInnerJson.asJsonObject().getString("lastauthor");
+							title = pInnerInnerJson.getString("title");
+							System.out.println("Author: " + author);
+							System.out.println("title: " + title);
+							result.setTitle(title);
+							result.setAuthors(author);
+							}
+		            	
+		            }else {referencePMID = null;
+		            System.out.println("No PMID is MGI reference");
+		            result.setAuthors("");
+		            result.setTitle("");
+		            
+		            }
+		            result.setValid(true);
 				}
-				catch (HttpStatusException ex){
-					System.err.println("HTTP error fetching URL. Status code: " + ex.getStatusCode());
-	                System.err.println("URL: " + ex.getUrl());
-				}catch (IOException e) {
-	            // Handles any other general network or parsing I/O errors
-	            System.err.println("General I/O exception: " + e.getMessage());
-	            } 
-			}
-			}
-            } 
-			//Get Authors and title using MGIID and reference page
-	if (expectedTypeID == MGI_REFERENCE) {
-		alleleKey = getAlleleKey(accessionID);
-		if (alleleKey !=null) {
-			String headArticlesURL = "https://www.informatics.jax.org/reference/json?";
-			String tailArticlesURL = "&results=25&startIndex=0&sort=year&dir=asc&typeFilter=Literature";
-			String articleURL = headArticlesURL+alleleKey+tailArticlesURL;
-			try{
-			Document docArticle = Jsoup.connect(articleURL)
-	                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-	                .header("Referer", articleURL)
-	                .ignoreContentType(true)
-	                .get();
-			
-
-			//Element firstArticle = docArticle.selectFirst("a[href*='pubmed']");
-			//PMID for original article
-			//articlePMID = firstArticle.text();
-			String htmlJson = docArticle.toString();
-			String articleJson = Jsoup.parse(htmlJson).text();
-			JsonReader articleJsonReader = Json.createReader(new StringReader(articleJson));
-			JsonObject articleJsonObject = articleJsonReader.readObject();
-			JsonArray articlesArray = articleJsonObject.getJsonArray("summaryRows");
-			JsonObject articleObject = articlesArray.getJsonObject(0);
-			result.setTitle(articleObject.getString("title"));
-			result.setAuthors(articleObject.getString("authors"));
-			}
-			catch (HttpStatusException ex){
-				System.err.println("HTTP error fetching URL. Status code: " + ex.getStatusCode());
-                System.err.println("URL: " + ex.getUrl());
-			}catch (IOException e) {
-            // Handles any other general network or parsing I/O errors
-            System.err.println("General I/O exception: " + e.getMessage());
-            } 
-	              result.setAuthors("");
-	              result.setTitle("");
-	              result.setValid(true);
+				
+	              
 	            }		
-    }
-  
+    
+
     return result;
 }
   private static String mgiAlleleRest(String mgiAlleleId) {
@@ -220,7 +234,35 @@ public class MGIConnect {
 		System.out.println("allele json:"+ alleleJson);
 		return alleleJson;
 	}
-  
+//Returns JSON from NCBI eutils 
+	private static String ncbiRest(String referencePMID){
+		System.out.println("ncbiRest Called:" + referencePMID );
+		String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
+		String pmidJson = null;
+		String restNcbi = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id="+cleanPMID+"&retmode=json";
+		System.out.println("RestNcbi string is: "+ restNcbi);
+		Client clientNcbi = ClientBuilder.newClient();
+		try{
+			Response response = clientNcbi.target(restNcbi).request().get();
+			if (response.getStatus() == Response.Status.OK.getStatusCode() || response.getStatus()== Response.Status.CREATED.getStatusCode()){
+				System.out.println("Request successful!");
+				String result = response.readEntity(String.class);
+				System.out.println("The response is: "+result);
+				pmidJson = clientNcbi.target(restNcbi)
+  					.request(MediaType.APPLICATION_JSON)
+  					.get(String.class);
+              System.out.println("ncbiREST result"+ pmidJson);
+			} else{
+				System.out.println("Request failed with status: " + response.getStatus());
+			}
+		}catch (Exception e){
+			//pmidJson will be set to null
+		}
+		finally {
+			clientNcbi.close();
+		}
+		return pmidJson;
+	}
   public static String mgiGeneRest(String mgiID) {
 	  	String geneJson = null;
 	  	Client clientGene = ClientBuilder.newClient();
@@ -245,43 +287,8 @@ public class MGIConnect {
 	    
 	  return geneJson;
   }
-  private static String getAlleleKey(String accessionID){
-		String refrencesURL = "https://www.informatics.jax.org/reference/allele/MGI:"+ accessionID +"?typeFilter=Literature#myDataTable=results%3D25%26startIndex%3D0%26sort%3Dyear%26dir%3Dasc%26typeFilter%3DLiterature";
-		String alleleKey = null;
-		try {
-		Document docReferencePage = Jsoup.connect(refrencesURL)
-              .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-              .header("Referer", refrencesURL)
-              .ignoreContentType(true)
-              .get();
-	 
-		
-		
-		Elements scriptElements = docReferencePage.getElementsByTag("script");
-		
-		for (Element element : scriptElements) {
-		    if (element.data().contains("querystring")) {
-		        Pattern pattern = Pattern.compile("querystring = ([^;]*);");
-		        Matcher matcher = pattern.matcher(element.data());
-		        if (matcher.find()) {
-		            alleleKey = matcher.group(1);
-		            alleleKey = alleleKey.replace("\"", "");
-		            
-		        } else {
-		            System.err.println("No match found!");
-		        }
-		        break;
-		    }
-		}
-		}catch (HttpStatusException ex){
-			System.err.println("HTTP error fetching URL. Status code: " + ex.getStatusCode());
-          System.err.println("URL: " + ex.getUrl());
-		}catch (IOException e) {
-      // Handles any other general network or parsing I/O errors
-      System.err.println("General I/O exception: " + e.getMessage());
-      }
-		return alleleKey;
-	   }
+  
+	
   public static HashMap<Integer, MouseSubmission> SubmissionFromMGI(Collection<Integer> accessionIDs,
       int importTaskId) {
     HashMap<Integer, MouseSubmission> newSubmissions = new HashMap<Integer, MouseSubmission>();
@@ -517,7 +524,6 @@ public class MGIConnect {
         String geneSymbol = "";
         String geneName = "";
         String details = "";
-        String alleleKey = getAlleleKey(Integer.toString(accessionID));
         String articlePMID = "";
         String articleTitle= "";
         String articleAuthors = "";
@@ -572,39 +578,53 @@ public class MGIConnect {
 			alleleType = "Transgene";
 			
 		}
-		//Get pubmed ID, author, title from MGI reference page
-		if (alleleKey !=null) {
-			String headArticlesURL = "https://www.informatics.jax.org/reference/json?";
-			String tailArticlesURL = "&results=25&startIndex=0&sort=year&dir=asc&typeFilter=Literature";
-			String articleURL = headArticlesURL+alleleKey+tailArticlesURL;
-			try{
-			Document docArticle = Jsoup.connect(articleURL)
-	                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36")
-	                .header("Referer", articleURL)
-	                .ignoreContentType(true)
-	                .get();
+		//Get pubmed ID, author, title from alliance PMID references, then NCBI eutils
+		JsonArray referenceObjArray = innerJson.getJsonArray("references");
+		
+        Optional<String> firstRefId = referenceObjArray.getValuesAs(JsonObject.class).stream()
+        	    .filter(ref -> ref.containsKey("referenceID") && !ref.isNull("referenceID"))
+        	    .map(ref -> ref.getString("referenceID"))
+        	    .filter(id -> id.contains("PMID")) // remove MGI ID references
+        	    .sorted()
+        	    .findFirst();
+        	    
+        System.out.println("First PMID: "+ firstRefId);
+        String referencePMID = firstRefId.orElse("No referenceID found");
+        System.out.println("PMID from REST " + referencePMID);
+        boolean isPMID = referencePMID.contains("PMID");
+        String author = null;
+        String title = null;
+        if (isPMID){
+        	System.out.println("Is PMID: " + referencePMID);
+        	String pmidJSON = ncbiRest(referencePMID);
+        	System.out.println("2nd Round ncbiRest called:"+pmidJSON);
+        	
+        	if (pmidJSON == null) {
+				System.out.println("No PMID JSON returned for "+ referencePMID);
+				} else {
+				JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON));
+				JsonObject pjsonObject = pjsonReader.readObject();
+				JsonObject pInnerJson = pjsonObject.getJsonObject("result");
+				String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
+				//lastauthor and title part of nested json 'result'
+				JsonObject pInnerInnerJson = pInnerJson.getJsonObject(cleanPMID);
+				author = pInnerInnerJson.asJsonObject().getString("lastauthor");
+				title = pInnerInnerJson.getString("title");
+				System.out.println("Author: " + author);
+				System.out.println("title: " + title);
+				articleTitle = title;
+				articleAuthors = author;
+				}
+        	
+        }else {referencePMID = null;
+        System.out.println("No PMID is MGI reference");
+        articleTitle = "";
+        articleAuthors = "";
+        
+        }
+	      
 			
-
-			Element firstArticle = docArticle.selectFirst("a[href*='pubmed']");
-			//PMID for original article
-			articlePMID = firstArticle.text();
-			String htmlJson = docArticle.toString();
-			String articleJson = Jsoup.parse(htmlJson).text();
-			JsonReader articleJsonReader = Json.createReader(new StringReader(articleJson));
-			JsonObject articleJsonObject = articleJsonReader.readObject();
-			JsonArray articlesArray = articleJsonObject.getJsonArray("summaryRows");
-			JsonObject articleObject = articlesArray.getJsonObject(0);
-			articleTitle = articleObject.getString("title");
-			articleAuthors = articleObject.getString("authors");
-			}
-			catch (HttpStatusException ex){
-				System.err.println("HTTP error fetching URL. Status code: " + ex.getStatusCode());
-                System.err.println("URL: " + ex.getUrl());
-			}catch (IOException e) {
-            // Handles any other general network or parsing I/O errors
-            System.err.println("General I/O exception: " + e.getMessage());
-            } 
-		}
+		
          
         //MGI REST does not have mouse name
         props.setProperty("mouseName","");
@@ -633,7 +653,7 @@ public class MGIConnect {
             props.setProperty("pubMedAuthor", articleAuthors);
             props.setProperty("pubMedTitle", articleTitle);
        
-            props.setProperty("pubMedID", articlePMID);
+            props.setProperty("pubMedID", referencePMID);
          
             props.setProperty("referenceMgiAccessionId", "");
             
