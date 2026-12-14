@@ -866,7 +866,7 @@ public class ImportHandler
             
             if(purchase.published){
               invalidPurchases.add("<span class='importAction'>Invalid import (No MGI IDs found)</span>. " 
-                  + " PMID: <span class='pubmed_number'>" + purchase.pmid + "</span>"
+                  + "<span class='pubmed_number'>" + purchase.pmid + "</span>"
                   + blurb);
             }
             else {

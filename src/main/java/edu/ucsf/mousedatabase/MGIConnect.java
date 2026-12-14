@@ -70,18 +70,19 @@ public class MGIConnect {
     }
     if (expectedTypeID == MGI_REFERENCE) {
     	System.out.println("MGI Reference called");
-    	 String pmID = accessionID;
+    	//referencePMID.replaceFirst("^PMID:", "")
+    	 String pmID = accessionID.replace("^PMID:", "");
          String author = null;
          String title = null;
-        	String pmidJSON = ncbiRest(pmID);
-         	System.out.println("pmidJson after ncbiRest called second round"+ pmidJSON);
-         	if (pmidJSON == null) {
+        	String pmidJSONRef = ncbiRest(pmID);
+         	System.out.println("pmidJson after ncbiRest called second round"+ pmidJSONRef);
+         	if (pmidJSONRef == null) {
 					System.out.println("No PMID JSON returned for "+ pmID);
 					result.setAuthors("");
 			         result.setTitle("");
 					} else {
-						System.out.println("pJSONReader "+pmidJSON);
-					JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON));
+						System.out.println("pJSONReader "+pmidJSONRef);
+					JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSONRef));
 					JsonObject pjsonObject = pjsonReader.readObject();
 					System.out.println("JSON PMID Object is " + pjsonObject);
 					
@@ -101,7 +102,7 @@ public class MGIConnect {
          }
          result.setValid(true);
 		
-
+  
     //Setting GENE symbol and name, only way to set symbol and name, no edit field in mouse record.
     if (expectedTypeID == MGI_MARKER) {
     	String mgiGeneJson = mgiGeneRest(accID);
@@ -162,12 +163,13 @@ public class MGIConnect {
 		            	    .findFirst();
 		            	    
 		            //System.out.println("First PMID: "+ firstRefId);
-		            String referencePMID = firstRefId.orElse(null);
+		            String referencePMID = firstRefId.orElse(null).replaceAll("PMID:", "");
 		            System.out.println("Got PMID from REST " + referencePMID);
-		            boolean isPMID = referencePMID.contains("PMID");
+		            //boolean isPMID = referencePMID.contains("PMID");
 		            String author = null;
 		            String title = null;
-		            if (isPMID){
+		            
+		            	//referencePMID.replaceAll("PMID:", "");
 		            	System.out.println("Is PMID: " + referencePMID);
 		            	String pmidJSON = ncbiRest(referencePMID);
 		            	System.out.println("First ncbiRest called: "+ pmidJSON);
@@ -192,8 +194,6 @@ public class MGIConnect {
 							result.setAuthors(author);
 							}
 		            	
-		            }else {referencePMID = null;
-		            System.out.println("No PMID is MGI reference");
 		            result.setAuthors("");
 		            result.setTitle("");
 		            
@@ -202,7 +202,7 @@ public class MGIConnect {
 				}
 				
 	              
-	            }		
+	            	
     
 
     return result;
@@ -236,32 +236,38 @@ public class MGIConnect {
 	}
 //Returns JSON from NCBI eutils 
 	private static String ncbiRest(String referencePMID){
-		System.out.println("ncbiRest Called:" + referencePMID );
-		String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
-		String pmidJson = null;
-		String restNcbi = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=pubmed&id="+cleanPMID+"&retmode=json";
-		System.out.println("RestNcbi string is: "+ restNcbi);
-		Client clientNcbi = ClientBuilder.newClient();
-		try{
-			Response response = clientNcbi.target(restNcbi).request().get();
-			if (response.getStatus() == Response.Status.OK.getStatusCode() || response.getStatus()== Response.Status.CREATED.getStatusCode()){
-				System.out.println("Request successful!");
-				String result = response.readEntity(String.class);
-				System.out.println("The response is: "+result);
-				pmidJson = clientNcbi.target(restNcbi)
-  					.request(MediaType.APPLICATION_JSON)
-  					.get(String.class);
-              System.out.println("ncbiREST result"+ pmidJson);
-			} else{
-				System.out.println("Request failed with status: " + response.getStatus());
-			}
-		}catch (Exception e){
-			//pmidJson will be set to null
-		}
-		finally {
-			clientNcbi.close();
-		}
-		return pmidJson;
+		System.out.println("ncbiRest Called: " + referencePMID);
+
+	    String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
+
+	    String restNcbi = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+	            + "?db=pubmed&id=" + cleanPMID + "&retmode=json";
+
+	    Client clientNcbi = ClientBuilder.newClient();
+
+	    try {
+	        Response response = clientNcbi.target(restNcbi)
+	                .request(MediaType.APPLICATION_JSON)
+	                .get();
+
+	        if (response.getStatus() == 200) {
+	            String pmidJsonNcbi = response.readEntity(String.class);
+
+	            System.out.println("NCBI response: " + pmidJsonNcbi);
+
+	            return pmidJsonNcbi;
+	        } else {
+	            System.out.println("Request failed with status: "
+	                    + response.getStatus());
+	        }
+
+	    } catch (Exception e) {
+	        e.printStackTrace(); 
+	    } finally {
+	        clientNcbi.close();
+	    }
+
+	    return null;
 	}
   public static String mgiGeneRest(String mgiID) {
 	  	String geneJson = null;
@@ -484,7 +490,7 @@ public class MGIConnect {
   public static HashMap<Integer,Properties> getPropertiesFromAlleleMgiID(Collection<Integer> accessionIDs, int importTaskId)
   {
     HashMap<Integer,Properties> results = new HashMap<Integer,Properties>();
-    
+    System.out.println("HashMap called");
     ImportStatusTracker.UpdateHeader(importTaskId, "Downloading Allele data from MGI (Task 2 of 3)");
     ImportStatusTracker.SetProgress(importTaskId, 0);
 
@@ -588,21 +594,20 @@ public class MGIConnect {
         	    .sorted()
         	    .findFirst();
         	    
-        System.out.println("First PMID: "+ firstRefId);
-        String referencePMID = firstRefId.orElse("No referenceID found");
-        System.out.println("PMID from REST " + referencePMID);
-        boolean isPMID = referencePMID.contains("PMID");
-        String author = null;
-        String title = null;
-        if (isPMID){
-        	System.out.println("Is PMID: " + referencePMID);
-        	String pmidJSON = ncbiRest(referencePMID);
-        	System.out.println("2nd Round ncbiRest called:"+pmidJSON);
+        		System.out.println("First PMID: "+ firstRefId);
+        		String referencePMID = firstRefId.orElse("No referenceID found").replaceAll("PMID:", "");
+        		articlePMID = referencePMID;
+        		System.out.println("articlePMID from REST " + articlePMID);
+        		String author = null;
+        		String title = null;
+        		System.out.println(articlePMID);
+        		String pmidJSON2 = ncbiRest(articlePMID);
+        		System.out.println("2nd Round ncbiRest called:"+pmidJSON2);
         	
-        	if (pmidJSON == null) {
+        	if (pmidJSON2 == null) {
 				System.out.println("No PMID JSON returned for "+ referencePMID);
 				} else {
-				JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON));
+				JsonReader pjsonReader = Json.createReader(new StringReader(pmidJSON2));
 				JsonObject pjsonObject = pjsonReader.readObject();
 				JsonObject pInnerJson = pjsonObject.getJsonObject("result");
 				String cleanPMID = referencePMID.replaceFirst("^PMID:", "");
@@ -615,16 +620,7 @@ public class MGIConnect {
 				articleTitle = title;
 				articleAuthors = author;
 				}
-        	
-        }else {referencePMID = null;
-        System.out.println("No PMID is MGI reference");
-        articleTitle = "";
-        articleAuthors = "";
-        
-        }
-	      
-			
-		
+        		
          
         //MGI REST does not have mouse name
         props.setProperty("mouseName","");
